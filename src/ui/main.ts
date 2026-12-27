@@ -38,7 +38,13 @@ async function work(sync: boolean) {
   void render()
   // 解析は画面がついている間だけ進むため、自動消灯を止める(対応していなければ何もしない)
   let lock: WakeLockSentinel | undefined
-  try { lock = await navigator.wakeLock?.request('screen') } catch { /* 省電力中などは取得できない */ }
+  const keepAwake = async () => {
+    if (document.visibilityState !== 'visible') return
+    try { lock = await navigator.wakeLock?.request('screen') } catch { /* 省電力中などは取得できない */ }
+  }
+  // 別のアプリに移ると解除されるため、戻ってきたら取り直す
+  document.addEventListener('visibilitychange', keepAwake)
+  await keepAwake()
   try {
     if (sync) {
       const user = (await getSetting<string>(db, 'chesscom'))!
@@ -58,6 +64,7 @@ async function work(sync: boolean) {
     job.error = message(e)
   } finally {
     job.running = false
+    document.removeEventListener('visibilitychange', keepAwake)
     await lock?.release().catch(() => undefined)
     if (view === 'home' || view === 'games') void render()
   }
@@ -137,9 +144,9 @@ async function home(): Promise<Screen> {
   const text = h('p', { role: 'status' })
   const bar = h('progress', { max: 1 }) as HTMLProgressElement
   const paint = () => { text.textContent = job.text; bar.value = job.ratio }
-  paintJob = paint
-  paint()
   return {
+    // 前の画面の後始末が済んでから登録する(先に登録すると後始末で消される)
+    mounted: () => { paintJob = paint; paint() },
     nodes: [
       h('h1', {}, 'ミス復習'),
       h('section', {},
@@ -268,7 +275,8 @@ async function settings(): Promise<Screen> {
         h('p', { class: 'note' }, '解析: Stockfish.js 19(',
           h('a', { href: './engine/Copying.txt' }, 'GPL-3.0'), '、', h('a', { href: 'https://github.com/nmrugg/stockfish.js/tree/v19.0.2' }, 'ソース'),
           ')。盤面: cm-chessboard(MIT)。駒: Cburnett ほか(',
-          h('a', { href: 'https://creativecommons.org/licenses/by-sa/3.0/' }, 'CC BY-SA 3.0'), ')。')),
+          h('a', { href: 'https://creativecommons.org/licenses/by-sa/3.0/' }, 'CC BY-SA 3.0'), ')。'),
+        h('p', { class: 'note' }, `版: ${__BUILD__}`)),
     ],
   }
 }

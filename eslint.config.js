@@ -1,2 +1,2 @@
 import tseslint from 'typescript-eslint'
-export default tseslint.config({ ignores: ['dist', 'public', 'scripts'] }, ...tseslint.configs.recommended)
+export default tseslint.config({ ignores: ['dist', 'test-results', 'playwright-report', 'public', 'scripts'] }, ...tseslint.configs.recommended)

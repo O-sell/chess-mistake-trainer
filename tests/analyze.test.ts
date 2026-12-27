@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { analyzeGame, Cancelled, pickSolutions, type GameAnalysis } from '../src/core/analyze'
 import { config } from '../src/core/config'
 import { Engine, EngineError, parseInfo } from '../src/core/engine'
@@ -80,12 +80,53 @@ describe('正解手の選び方', () => {
 })
 
 describe('エンジン', () => {
-  it('起動できないと、分かりやすいエラーになる', async () => {
-    await expect(Engine.start(() => { throw new Error('404') })).rejects.toThrow(/Stockfish.*読み込めませんでした/)
+  /** uci に答え、go には behave の指示どおりに振る舞う偽エンジン */
+  const fake = (behave: (n: number) => 'ok' | 'crash' | 'silent') => {
+    const count = { started: 0 }
+    const create = () => {
+      const n = ++count.started
+      let line = (() => undefined) as (l: string) => void
+      let error = (() => undefined) as (e: Error) => void
+      return {
+        send: (c: string) => queueMicrotask(() => {
+          if (c === 'uci') line('uciok')
+          if (c === 'isready') line('readyok')
+          if (!c.startsWith('go')) return
+          if (behave(n) === 'crash') error(new Error('unreachable'))
+          if (behave(n) === 'ok') { line('info depth 1 multipv 1 score cp 10 pv e2e4'); line('bestmove e2e4') }
+        }),
+        onLine: (f: typeof line) => { line = f }, onError: (f: typeof error) => { error = f }, close: () => undefined,
+      }
+    }
+    return { create, count }
+  }
+  it('起動できないと、やり直したうえで分かりやすいエラーになる', async () => {
+    const create = vi.fn(() => { throw new Error('404') })
+    await expect(Engine.start(create, 20, 1)).rejects.toThrow(/Stockfish.*起動中: 404/)
+    expect(create).toHaveBeenCalledTimes(3)
     const silent = { send: () => undefined, onLine: () => undefined, onError: () => undefined, close: () => undefined }
-    const p = Engine.start(() => silent, 20)
-    await expect(p).rejects.toBeInstanceOf(EngineError)
-    await expect(p).rejects.toThrow(/応答がありません/)
+    await expect(Engine.start(() => silent, 20, 1)).rejects.toBeInstanceOf(EngineError)
+  })
+  it('解析中に落ちても、作り直して続ける', async () => {
+    const f = fake((n) => (n === 1 ? 'crash' : 'ok'))
+    const e = await Engine.start(f.create, 1000, 1)
+    expect((await e.search('x', {}))[0]!.pv).toEqual(['e2e4'])
+    expect(f.count.started).toBe(2)
+  })
+  it('画面を消していた時間は「応答なし」に数えない', async () => {
+    vi.useFakeTimers()
+    try {
+      const f = fake((n) => (n === 1 ? 'silent' : 'ok'))
+      const e = await Engine.start(f.create, 60_000, 1)
+      const p = e.search('x', { movetimeMs: 0, depth: 1 })
+      await vi.advanceTimersByTimeAsync(5000)
+      vi.setSystemTime(Date.now() + 600_000) // 10分間ページが止まっていた
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(f.count.started).toBe(1)
+      await vi.advanceTimersByTimeAsync(60_000) // 本当に応答がなければ作り直す
+      expect((await p)[0]!.pv).toEqual(['e2e4'])
+      expect(f.count.started).toBe(2)
+    } finally { vi.useRealTimers() }
   })
   it('info行を読み取る(途中の上下限値は使わない)', () => {
     expect(parseInfo('info depth 9 seldepth 12 multipv 2 score mate -3 nodes 1 pv e2e4 e7e5')).toEqual({ depth: 9, multipv: 2, score: { mate: -3 }, pv: ['e2e4', 'e7e5'] })

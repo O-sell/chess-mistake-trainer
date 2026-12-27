@@ -97,8 +97,26 @@ test('取り込み → 解析 → 復習 → 対局一覧 → 設定', async ({ 
 test('Stockfishを読み込めないと、分かりやすいエラーを出す', async ({ page }) => {
   await page.route('**/engine/*.js', (r) => r.fulfill({ status: 404, body: '' }))
   await start(page)
-  await expect(page.getByRole('alert')).toContainText('Stockfish')
+  await expect(page.getByRole('alert')).toContainText('Stockfish', { timeout: 15_000 })
   await expect(page.getByRole('button', { name: '解析を続ける' })).toBeVisible()
+})
+
+test('解析の進み具合が表示され、エンジンが途中で落ちても続く', async ({ page }) => {
+  // 最初のエンジンだけ、少し解析したところで落とす
+  await page.addInitScript(() => {
+    const Original = window.Worker
+    let n = 0
+    window.Worker = class extends Original {
+      constructor(url: string | URL) {
+        super(url)
+        if (++n === 1) setTimeout(() => { this.terminate(); this.dispatchEvent(new ErrorEvent('error', { message: 'crash' })) }, 2500)
+      }
+    }
+  })
+  await start(page)
+  await expect(page.getByRole('status').first()).toContainText(/解析中: \d \/ 2局目/, { timeout: 15_000 })
+  await expect(page.locator('#due')).toHaveText('2', { timeout: 40_000 })
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('自動取得を拒否されても、PGNファイルから取り込める', async ({ page }) => {
