@@ -78,6 +78,7 @@ test('取り込み → 解析 → 復習 → 対局一覧 → 設定', async ({ 
   await fits(page); await shot(page, 'games')
 
   await page.locator('#nav').getByText('設定').tap()
+  await expect(page.getByRole('heading', { name: '設定' })).toBeVisible()
   await fits(page); await shot(page, 'settings')
   const download = page.waitForEvent('download')
   await page.getByRole('button', { name: 'バックアップを保存' }).tap()
